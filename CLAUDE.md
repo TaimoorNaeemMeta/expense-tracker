@@ -1,10 +1,8 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
-
 ## Project status
 
-This repo currently holds only [SPEC.md](SPEC.md), the v1 specification for a command-line personal expense tracker. No code exists yet. SPEC.md is the source of truth: exact output strings, error messages and test cases are defined there and must match character-for-character. **Read SPEC.md before any task.**
+This repo currently holds only [SPEC.md](SPEC.md), the v1 specification for a command-line personal expense tracker. SPEC.md is the source of truth: exact output strings, error messages and test cases are defined there and must match character-for-character. **Read SPEC.md before any task.**
 
 The project is meant to be buildable by a beginner in one week (SPEC.md §8 has a day-by-day plan). Keep the code simple and readable at that level.
 
@@ -28,15 +26,9 @@ python -m pytest tests/test_money.py::test_name   # one test
 
 Set `EXPENSES_DB=<path>` to use a database other than `expenses.db` (which sits next to `expenses.py`). Tests must always do this and must never touch the real `expenses.db`.
 
-## Architecture (planned, SPEC.md §5)
-
-- `money.py`: `parse_amount` (str → integer pence), `format_pence` (pence → `£1,204.00`), `percent_used`.
-- `storage.py`: all sqlite3 code. Functions take the DB path or a connection as a parameter so tests can use `tmp_path`.
-- `expenses.py`: argparse setup, one function per command, and **all** printing. `money.py` and `storage.py` return values and never print.
-- `tests/`: `test_money.py`, `test_storage.py`, `test_commands.py`. The command tests run `expenses.py` via `subprocess.run` with `EXPENSES_DB` and `PYTHONIOENCODING=utf-8` set (helper shown in SPEC.md §6), so the `£` sign survives on Windows.
-
 ## Rules that are easy to get wrong
 
+- Only `expenses.py` prints. `money.py` and `storage.py` return values and never print.
 - **Money is integer pence.** Parse input with `decimal.Decimal`, never `float`. Expense amounts and the budget both go through the same `parse_amount` and produce the same error message.
 - **Percentages round half up** (84.5% → 85%). Don't use built-in `round()`, which rounds half to even. Use `Decimal.quantize(..., ROUND_HALF_UP)` or `(spent*200 + budget) // (budget*2)`.
 - Categories and payment methods are fixed lists, case-insensitive on input, stored lowercase.
