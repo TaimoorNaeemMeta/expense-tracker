@@ -96,7 +96,26 @@ def test_summary(tmp_path):
         "  food         £12.50",
         "  ----------------------",
         "  Total       £837.50",
+        "No budget set. Use 'budget AMOUNT' to set one.",
     ]
+
+
+def test_summary_under_budget(tmp_path):
+    add_december_and_november(tmp_path)
+    run(tmp_path, "budget", "1000")
+    result = run(tmp_path, "summary", "--month", "2026-12")
+
+    assert result.returncode == 0
+    assert result.stdout.splitlines()[-1] == "Budget: £1,000.00 — £162.50 left (84% used)"
+
+
+def test_summary_over_budget(tmp_path):
+    run(tmp_path, "budget", "1000")
+    run(tmp_path, "add", "1042.50", "housing", "--date", "2026-12-01")
+    result = run(tmp_path, "summary", "--month", "2026-12")
+
+    assert result.returncode == 0
+    assert result.stdout.splitlines()[-1] == "Budget: £1,000.00 — OVER by £42.50 (104% used)"
 
 
 def test_summary_empty_month(tmp_path):
@@ -111,3 +130,91 @@ def test_bad_month(tmp_path):
 
     assert result.returncode == 1
     assert result.stderr.strip() == "Error: month must be YYYY-MM, e.g. 2026-12"
+
+
+AMOUNT_ERROR = "Error: amount must be a positive number with at most 2 decimals, e.g. 12.50"
+
+
+def assert_error(result, message):
+    """The program failed the way SPEC.md section 4 says it should."""
+    assert result.returncode == 1
+    assert result.stderr.strip() == message
+    assert "Traceback" not in result.stderr
+
+
+def test_bad_amount(tmp_path):
+    assert_error(run(tmp_path, "add", "abc", "food"), AMOUNT_ERROR)
+
+
+def test_unknown_category(tmp_path):
+    assert_error(
+        run(tmp_path, "add", "5", "snacks"),
+        "Error: unknown category 'snacks'. Choose from: food, transport, housing, bills, fun, health, other",
+    )
+
+
+def test_unknown_payment_method(tmp_path):
+    assert_error(
+        run(tmp_path, "add", "5", "food", "--pay", "paypal"),
+        "Error: unknown payment method 'paypal'. Choose from: cash, card, bank",
+    )
+
+
+def test_bad_date(tmp_path):
+    assert_error(
+        run(tmp_path, "add", "5", "food", "--date", "2026-02-30"),
+        "Error: date must be YYYY-MM-DD, e.g. 2026-12-07",
+    )
+
+
+def test_bad_input_saves_nothing(tmp_path):
+    run(tmp_path, "add", "5", "snacks")
+    assert run(tmp_path, "list").stdout.strip() == "No expenses found."
+
+
+def test_argparse_error_is_one_line(tmp_path):
+    result = run(tmp_path, "delete", "abc")
+
+    assert result.returncode == 1
+    assert result.stderr.startswith("Error: ")
+    assert len(result.stderr.strip().splitlines()) == 1
+
+
+def test_budget_not_set(tmp_path):
+    result = run(tmp_path, "budget")
+
+    assert result.returncode == 0
+    assert result.stdout.strip() == "No budget set."
+
+
+def test_budget_set_then_show(tmp_path):
+    set_result = run(tmp_path, "budget", "1000")
+    show_result = run(tmp_path, "budget")
+
+    assert set_result.returncode == 0
+    assert set_result.stdout.strip() == "Monthly budget set to £1,000.00."
+    assert show_result.stdout.strip() == "Monthly budget: £1,000.00"
+
+
+def test_budget_bad_amounts(tmp_path):
+    for bad in ["0", "-50", "abc", "10.999"]:
+        assert_error(run(tmp_path, "budget", bad), AMOUNT_ERROR)
+    assert run(tmp_path, "budget").stdout.strip() == "No budget set."
+
+
+def test_add_warns_when_over_budget(tmp_path):
+    run(tmp_path, "budget", "1000")
+    under = run(tmp_path, "add", "800", "housing", "--date", "2026-12-01")
+    over = run(tmp_path, "add", "242.50", "fun", "--date", "2026-12-05")
+
+    assert "Warning" not in under.stdout
+    assert over.returncode == 0
+    assert over.stdout.splitlines() == [
+        "Added expense #2: £242.50 fun (card) on 2026-12-05",
+        "Warning: December 2026 spending is £1,042.50, over your £1,000.00 budget by £42.50.",
+    ]
+
+
+def test_no_warning_without_budget(tmp_path):
+    result = run(tmp_path, "add", "5000", "housing", "--date", "2026-12-01")
+    assert "Warning" not in result.stdout

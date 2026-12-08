@@ -10,7 +10,7 @@ import sys
 from datetime import date, datetime
 
 import storage
-from money import format_pence, parse_amount
+from money import format_pence, parse_amount, percent_used
 
 CATEGORIES = ["food", "transport", "housing", "bills", "fun", "health", "other"]
 PAYMENT_METHODS = ["cash", "card", "bank"]
@@ -96,6 +96,17 @@ def cmd_add(args, db_path):
         message += f', "{description}"'
     print(message)
 
+    # Warn if this expense pushed its month over the budget.
+    budget = storage.get_budget(db_path)
+    if budget is not None:
+        month = expense_date[:7]
+        spent = storage.month_total(db_path, month)
+        if spent > budget:
+            print(
+                f"Warning: {month_name(month)} spending is {format_pence(spent)}, "
+                f"over your {format_pence(budget)} budget by {format_pence(spent - budget)}."
+            )
+
 
 def cmd_list(args, db_path):
     month = None
@@ -151,11 +162,46 @@ def cmd_summary(args, db_path):
     for category, pence in totals:
         print(f"  {category:<9}{format_pence(pence):>10}")
     print("  " + "-" * 22)
-    print(f"  {'Total':<9}{format_pence(storage.month_total(db_path, month)):>10}")
+    spent = storage.month_total(db_path, month)
+    print(f"  {'Total':<9}{format_pence(spent):>10}")
+
+    budget = storage.get_budget(db_path)
+    if budget is None:
+        print("No budget set. Use 'budget AMOUNT' to set one.")
+        return
+    percent = percent_used(spent, budget)
+    if spent > budget:
+        status = f"OVER by {format_pence(spent - budget)}"
+    else:
+        status = f"{format_pence(budget - spent)} left"
+    print(f"Budget: {format_pence(budget)} — {status} ({percent}% used)")
+
+
+def cmd_budget(args, db_path):
+    if args.amount is None:
+        budget = storage.get_budget(db_path)
+        if budget is None:
+            print("No budget set.")
+        else:
+            print(f"Monthly budget: {format_pence(budget)}")
+        return
+
+    budget = parse_amount(args.amount)
+    storage.set_budget(db_path, budget)
+    print(f"Monthly budget set to {format_pence(budget)}.")
+
+
+class Parser(argparse.ArgumentParser):
+    """Like argparse's parser, but its errors follow SPEC.md section 4:
+    one 'Error: ...' line on stderr and exit code 1 (argparse uses 2)."""
+
+    def error(self, message):
+        print(f"Error: {message}", file=sys.stderr)
+        sys.exit(1)
 
 
 def build_parser():
-    parser = argparse.ArgumentParser(description="Track your personal expenses.")
+    parser = Parser(description="Track your personal expenses.")
     commands = parser.add_subparsers(dest="command", required=True)
 
     add = commands.add_parser("add", help="record a new expense")
@@ -178,6 +224,10 @@ def build_parser():
     summary = commands.add_parser("summary", help="totals for a month by category")
     summary.add_argument("--month", help="YYYY-MM (default: this month)")
     summary.set_defaults(func=cmd_summary)
+
+    budget = commands.add_parser("budget", help="set or show the monthly budget")
+    budget.add_argument("amount", nargs="?", help="new budget in pounds, e.g. 1000 (leave out to show it)")
+    budget.set_defaults(func=cmd_budget)
 
     return parser
 

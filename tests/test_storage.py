@@ -3,8 +3,10 @@ from storage import (
     category_totals,
     connect,
     delete_expense,
+    get_budget,
     list_expenses,
     month_total,
+    set_budget,
 )
 
 
@@ -143,3 +145,20 @@ def test_category_totals_largest_first_for_one_month(tmp_path):
         ("food", 2000),
     ]
     assert category_totals(db_path, "2026-10") == []
+
+
+def test_budget_unset_returns_none(tmp_path):
+    assert get_budget(tmp_path / "test.db") is None
+
+
+def test_budget_set_then_get(tmp_path):
+    db_path = tmp_path / "test.db"
+    set_budget(db_path, 100000)
+    assert get_budget(db_path) == 100000
+
+
+def test_budget_set_again_replaces(tmp_path):
+    db_path = tmp_path / "test.db"
+    set_budget(db_path, 100000)
+    set_budget(db_path, 50050)
+    assert get_budget(db_path) == 50050

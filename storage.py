@@ -142,3 +142,34 @@ def category_totals(db_path, month):
     finally:
         connection.close()
     return [(row[0], row[1]) for row in rows]
+
+
+# The budget is one row in the settings table, stored under this key.
+BUDGET_KEY = "monthly_budget_pence"
+
+
+def get_budget(db_path):
+    """Return the monthly budget in pence, or None if no budget is set."""
+    connection = connect(db_path)
+    try:
+        row = connection.execute(
+            "SELECT value FROM settings WHERE key = ?", (BUDGET_KEY,)
+        ).fetchone()
+    finally:
+        connection.close()
+    if row is None:
+        return None
+    return int(row[0])
+
+
+def set_budget(db_path, pence):
+    """Save the monthly budget in pence, replacing any previous budget."""
+    connection = connect(db_path)
+    try:
+        connection.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+            (BUDGET_KEY, str(pence)),
+        )
+        connection.commit()
+    finally:
+        connection.close()
