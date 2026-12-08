@@ -1,8 +1,8 @@
-# Expense Tracker — Specification (v1, v2 and v3)
+# Expense Tracker — Specification (v1, v2, v3 and v4)
 
 A small command-line program for recording personal expenses, viewing them, and checking spending against a monthly budget.
 
-Sections 1–9 describe **v1**, the command-line program. Section 10 describes **v2**, a web API built on top of v1. Section 11 describes **v3**, which moves the data from SQLite to PostgreSQL running in Docker. Where v3 changed an earlier section, that section has been updated to describe v3.
+Sections 1–9 describe **v1**, the command-line program. Section 10 describes **v2**, a web API built on top of v1. Section 11 describes **v3**, which moves the data from SQLite to PostgreSQL running in Docker. Section 12 describes **v4**, a web page (React) that uses the v2 API. Where a later version changed an earlier section, that section has been updated to describe it.
 
 **Target:** a beginner can build this in one week.
 **Language:** Python 3.10 or newer (check with `python --version`).
@@ -215,6 +215,17 @@ expense-tracker/
 │   ├── test_storage.py
 │   ├── test_commands.py
 │   └── test_api.py
+├── frontend/           # v4: the web page (React + Vite + TypeScript)
+│   ├── package.json    # npm packages and the dev/build scripts
+│   ├── package-lock.json
+│   ├── vite.config.ts  # dev server on port 5173
+│   ├── tsconfig.json
+│   ├── index.html
+│   └── src/
+│       ├── main.tsx    # starts React
+│       ├── App.tsx     # the one page: form, month picker, table, total
+│       ├── App.css
+│       └── api.ts      # every call to the web API
 └── SPEC.md
 ```
 
@@ -556,8 +567,8 @@ All v1 tests must still pass.
 
 - Everything in section 7
 - Logins, user accounts or API keys
-- A web page or front end
-- CORS settings and deployment to a real server
+- A web page or front end (later added in v4, section 12)
+- CORS settings (later added in v4, section 12) and deployment to a real server
 
 ### 10.7 Done when
 
@@ -574,7 +585,7 @@ v3 moves the data from a SQLite file to a PostgreSQL database running in a Docke
 
 ### 11.1 Rules
 
-- **Only `storage.py` and `get_db_path()` in `expenses.py` change.** `api.py` and `money.py` don't change.
+- **Only `storage.py` and `get_db_path()` in `expenses.py` change.** `api.py` and `money.py` don't change. (v4, section 12, later adds CORS settings to `api.py`.)
 - `storage.py` uses `psycopg` (version 3) instead of `sqlite3`. Function names, arguments and return values stay the same; the first argument is now the database URL.
   - `id` is `SERIAL PRIMARY KEY`. A new ID comes back with `INSERT ... RETURNING id`.
   - Setting the budget uses `INSERT ... ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`.
@@ -623,3 +634,75 @@ The database must be running for the CLI, the API and the tests.
 - Every example in sections 3 and 10.3 still gives the shown output.
 - `python -m pytest` passes, and the tests never touch the `DATABASE_URL` database.
 - `.env` is not tracked by git; `.env.example` is.
+
+---
+
+## 12. v4: Web frontend
+
+v4 adds a web page, so expenses can be added, viewed and deleted in a browser. It is a small **React** app written in **TypeScript** and run with **Vite**, in the `frontend/` folder. The page only talks to the v2 web API (section 10); it never touches the database.
+
+### 12.1 Rules
+
+- **`money.py`, `storage.py` and `expenses.py` don't change.**
+- **`api.py` only gains CORS settings.** A browser blocks a page from calling a different address (the page is on port 5173, the API on port 8000) unless the API says the page is allowed. `api.py` adds FastAPI's `CORSMiddleware` with exactly these allowed origins:
+
+  ```python
+  FRONTEND_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
+  ```
+
+  and allows the methods `GET`, `POST`, `PUT`, `DELETE` and the header `Content-Type`. Requests from any other site get no `access-control-allow-origin` header, so the browser blocks them. No endpoint, response or error message changes.
+- The page calls the API at `http://127.0.0.1:8000` (the `API_URL` constant in `frontend/src/api.ts`). All API calls live in `api.ts`.
+- The Vite dev server always uses port `5173` (`strictPort` in `vite.config.ts`), because that is the port in the CORS list.
+- **The page never does money maths.** Amounts are sent as JSON strings (`"12.50"`), exactly as typed, and every amount shown comes from the API's `amount_display` / `total_display`. Checking the amount is the API's job (`parse_amount`).
+- npm packages allowed: `react`, `react-dom` (the page); `vite`, `@vitejs/plugin-react`, `typescript`, `@types/react`, `@types/react-dom` (building only). Nothing else. `frontend/node_modules/` and `frontend/dist/` are in `.gitignore`; `package-lock.json` is committed.
+
+### 12.2 The page
+
+One page, with three parts:
+
+1. **Add an expense** form: amount (text box), category (drop-down of the fixed categories, section 2.2), date (date picker, defaults to today), description (optional), payment (drop-down, defaults to `card`), and an **Add** button. It sends `POST /expenses`. On success the amount and description boxes are cleared and the table reloads. If the response's `warning` is not `null`, the warning text is shown under the form.
+2. **Month picker** (defaults to the current month) and a **table** of that month's expenses from `GET /expenses?month=YYYY-MM`, with the columns Date, Category, Payment, Amount, Description, and a **Delete** button on each row. Delete sends `DELETE /expenses/{id}` with no confirmation (like the `delete` command) and reloads the table. If the month has no expenses, the page shows `No expenses found.`
+3. **Month total** under the table: `Total for December 2026: £837.50`, using the list response's `total_display`.
+
+**Errors.** When the API answers 400 or 404, the page shows its `detail` text in red, e.g. `unknown category 'snacks'. Choose from: food, transport, housing, bills, fun, health, other`. A 422 shows `Please check the form.` If the API can't be reached, the page shows `Can't reach the API. Is 'uvicorn api:app --reload' running?`
+
+### 12.3 Commands
+
+Node.js (LTS) must be installed (`node --version`). Once, to download the packages:
+
+```
+cd frontend
+npm install
+```
+
+Then, with the database (section 11.3) and the API (section 10.1) running, in a second terminal:
+
+```
+cd frontend
+npm run dev          # then open http://localhost:5173
+npm run build        # type-checks the code (tsc) and builds it into frontend/dist
+```
+
+### 12.4 Tests
+
+In `tests/test_api.py`:
+
+1. **CORS allows the page.** An `OPTIONS /expenses` request with the headers `Origin: http://localhost:5173`, `Access-Control-Request-Method: POST` and `Access-Control-Request-Headers: Content-Type` returns `200` and `access-control-allow-origin: http://localhost:5173`.
+2. **CORS blocks other sites.** `GET /expenses` with `Origin: http://evil.example` has no `access-control-allow-origin` header.
+
+For the frontend, `npm run build` must succeed with no TypeScript errors. All earlier tests must still pass.
+
+### 12.5 Out of scope for v4
+
+- Everything in sections 7 and 10.6 (except CORS, now added)
+- Editing an expense, and screens for the budget or the category summary
+- More than one page, routing, or extra npm packages (UI or styling libraries, state libraries)
+- Frontend unit tests
+- Deployment, or serving the built page from the API
+
+### 12.6 Done when
+
+- With the database, the API and `npm run dev` running, `http://localhost:5173` can add an expense, show it in the month's table, show the right total, and delete it.
+- Bad input (e.g. amount `abc`) shows the API's error message on the page.
+- `git diff` shows no changes to `money.py`, `storage.py` or `expenses.py`.
+- `python -m pytest` passes, including the two CORS tests, and `npm run build` succeeds.

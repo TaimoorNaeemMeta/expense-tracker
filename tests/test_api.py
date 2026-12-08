@@ -128,6 +128,22 @@ def test_docs_list_error_responses(client):
         assert codes <= documented, f"{method.upper()} {path} is missing {codes - documented}"
 
 
+def test_cors_allows_frontend(client):
+    """The browser asks first ("preflight") before the page may POST."""
+    response = client.options("/expenses", headers={
+        "Origin": "http://localhost:5173",
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "Content-Type",
+    })
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
+
+
+def test_cors_blocks_other_sites(client):
+    response = client.get("/expenses", headers={"Origin": "http://evil.example"})
+    assert "access-control-allow-origin" not in response.headers
+
+
 def test_bad_month(client):
     response = client.get("/summary", params={"month": "2026-13"})
     assert response.status_code == 400

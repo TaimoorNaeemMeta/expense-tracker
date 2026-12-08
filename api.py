@@ -6,11 +6,13 @@ Then open http://127.0.0.1:8000/docs to try every endpoint.
 This file never prints. It checks the request using the same functions as
 the command-line program, asks storage.py for the data, and returns JSON.
 money.py, storage.py and expenses.py are used exactly as they are.
+The web page in frontend/ (v4) calls these endpoints from the browser.
 """
 
 import datetime
 
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 import storage
@@ -25,6 +27,20 @@ from expenses import (
 from money import format_pence, parse_amount, percent_used
 
 app = FastAPI(title="Expense Tracker")
+
+# --- CORS: let the web page in frontend/ call this API (SPEC.md section 12) --
+# A browser only lets a page talk to a different address (here, the page on
+# port 5173 and the API on port 8000) if the API says that page is allowed.
+# Only the Vite dev server's two addresses are allowed; every other site is not.
+
+FRONTEND_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=FRONTEND_ORIGINS,
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
+    allow_headers=["Content-Type"],
+)
 
 
 # --- What the request bodies look like -------------------------------------

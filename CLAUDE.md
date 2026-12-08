@@ -2,7 +2,7 @@
 
 ## Project status
 
-[SPEC.md](SPEC.md) is the specification for a personal expense tracker. §1–9 cover **v1**, the command-line program (done). §10 covers **v2**, a FastAPI web API in `api.py` built on top of v1 (done). §11 covers **v3**: the data lives in PostgreSQL running in Docker instead of SQLite. SPEC.md is the source of truth: exact output strings, error messages and test cases are defined there and must match character-for-character. **Read SPEC.md before any task.**
+[SPEC.md](SPEC.md) is the specification for a personal expense tracker. §1–9 cover **v1**, the command-line program (done). §10 covers **v2**, a FastAPI web API in `api.py` built on top of v1 (done). §11 covers **v3**: the data lives in PostgreSQL running in Docker instead of SQLite (done). §12 covers **v4**: a React + Vite + TypeScript web page in `frontend/` that uses the API. SPEC.md is the source of truth: exact output strings, error messages and test cases are defined there and must match character-for-character. **Read SPEC.md before any task.**
 
 The project is meant to be buildable by a beginner in one week (SPEC.md §8 has a day-by-day plan). Keep the code simple and readable at that level.
 
@@ -15,8 +15,10 @@ The user is learning Python. After every change, explain what changed and why in
 - Python 3.10+.
 - `money.py` uses the **standard library only**. `expenses.py` uses the standard library plus `python-dotenv`; `storage.py` uses `psycopg` (v3).
 - The only allowed extra packages are `psycopg[binary]` (PostgreSQL driver, `storage.py`), `python-dotenv` (reads `.env`), `fastapi` and `uvicorn` (for `api.py`, v2), `httpx` (for FastAPI's `TestClient` in tests), and `pytest` (tests only). Nothing else.
-- `api.py` and `money.py` don't change for v3. All database code stays in `storage.py`; `get_db_path()` in `expenses.py` is the one place that decides which database is used (SPEC.md §11.1).
-- Items in SPEC.md §7 (editing expenses, CSV, per-category budgets, colours, etc.) and §10.6 are out of scope. Don't add them.
+- In `frontend/`, the only allowed npm packages are `react`, `react-dom`, `vite`, `@vitejs/plugin-react`, `typescript`, `@types/react` and `@types/react-dom` (SPEC.md §12.1). Nothing else.
+- `money.py` doesn't change for v3 or v4. All database code stays in `storage.py`; `get_db_path()` in `expenses.py` is the one place that decides which database is used (SPEC.md §11.1). For v4, `api.py` only gained CORS settings; endpoints and responses are unchanged.
+- The frontend only talks to the API, sends amounts as strings, and never does money maths: it shows the API's `amount_display` / `total_display`.
+- Items in SPEC.md §7 (editing expenses, CSV, per-category budgets, colours, etc.), §10.6 (except CORS) and §12.5 are out of scope. Don't add them.
 
 ## Virtual environment
 
@@ -38,6 +40,9 @@ docker compose up -d                              # start PostgreSQL in Docker
 docker compose down                               # stop it (data is kept; add -v to delete all data)
 python expenses.py <add|list|delete|summary|budget> [options]
 uvicorn api:app --reload                          # start the web API, docs at http://127.0.0.1:8000/docs
+cd frontend; npm install                          # once (needs Node.js); node_modules is git-ignored
+cd frontend; npm run dev                          # start the web page at http://localhost:5173 (API must be running)
+cd frontend; npm run build                        # type-check and build the web page
 python -m pytest                                  # all tests
 python -m pytest tests/test_money.py              # one file
 python -m pytest tests/test_money.py::test_name   # one test
