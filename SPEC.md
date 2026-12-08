@@ -1,6 +1,8 @@
-# Expense Tracker — Specification (v1)
+# Expense Tracker — Specification (v1 and v2)
 
 A small command-line program for recording personal expenses, viewing them, and checking spending against a monthly budget.
+
+Sections 1–9 describe **v1**, the command-line program. Section 10 describes **v2**, a web API built on top of v1.
 
 **Target:** a beginner can build this in one week.
 **Language:** Python 3.10 or newer (check with `python --version`).
@@ -298,3 +300,258 @@ Not in this version (good ideas for later):
 - Every bad input in section 4 prints the right `Error:` line, with no traceback.
 - `python -m pytest` passes, including the command tests.
 - Deleting `expenses.db` and running any command starts fresh without errors.
+
+---
+
+## 10. v2: Web API
+
+v2 lets other programs, such as a website or a phone app, use the expense tracker over HTTP. It is a small web API built with **FastAPI**. Each v1 command becomes one URL (an "endpoint").
+
+### 10.1 Rules
+
+- **`money.py` and `storage.py` must not change.** v2 is built on top of them. `expenses.py` doesn't change either.
+- All the API code goes in one new file, **`api.py`**, which creates the FastAPI app: `app = FastAPI()`.
+- `api.py` reuses what v1 already has:
+  - from `storage.py`: `add_expense`, `list_expenses`, `delete_expense`, `month_total`, `category_totals`, `get_budget`, `set_budget`
+  - from `money.py`: `parse_amount`, `format_pence`, `percent_used`
+  - from `expenses.py`: `parse_category`, `parse_payment`, `parse_date`, `parse_month`, `month_name`, `get_db_path`
+
+  Importing from `expenses.py` is safe because it only runs `main()` under `if __name__ == "__main__":`. Reusing these functions keeps every error message exactly the same as in v1.
+- The database rule is the same as v1 (section 2.5): `EXPENSES_DB` if it is set, otherwise `expenses.db`. The command-line program and the API share the same data.
+- `api.py` never prints. Every endpoint returns JSON.
+- Start the server with:
+
+  ```
+  uvicorn api:app --reload
+  ```
+
+  Then open `http://127.0.0.1:8000/docs` in a browser to try every endpoint (FastAPI makes this page for you).
+
+**Money in JSON**
+- In requests, `amount` is a **JSON string**, for example `"12.50"`, not the number `12.50`. JSON numbers with decimals become Python `float`s, and section 2.3 forbids those. The string goes straight into `parse_amount`.
+- In responses, every amount appears twice: as whole pence (`"amount_pence": 1250`, for programs) and formatted (`"amount_display": "£12.50"`, made by `format_pence`, for people).
+
+**The expense object.** Several responses contain an expense. It always looks like this:
+
+```json
+{
+  "id": 7,
+  "date": "2026-12-07",
+  "amount_pence": 1250,
+  "amount_display": "£12.50",
+  "category": "food",
+  "description": "lunch with Sam",
+  "payment": "cash"
+}
+```
+
+This is the dict returned by `storage.py` plus `amount_display`.
+
+### 10.2 Commands mapped to endpoints
+
+| v1 command | Method and path | Success status |
+|---|---|---|
+| `add` | `POST /expenses` | `201 Created` |
+| `list` | `GET /expenses` (optional `?month=YYYY-MM&category=NAME`) | `200 OK` |
+| `delete ID` | `DELETE /expenses/{id}` | `200 OK` |
+| `summary` | `GET /summary` (optional `?month=YYYY-MM`, defaults to the current month) | `200 OK` |
+| `budget` (show) | `GET /budget` | `200 OK` |
+| `budget AMOUNT` (set) | `PUT /budget` | `200 OK` |
+
+The examples below use the same data as section 3: expenses #5 (rent), #6 (bus pass) and #7 (lunch) in December 2026, and a £1,000.00 budget.
+
+### 10.3 Endpoints
+
+#### `POST /expenses`: add an expense
+
+Request body. `amount` and `category` are required. `date` (default: today), `description` (default: `""`) and `payment` (default: `"card"`) are optional, just like in v1.
+
+```json
+{
+  "amount": "12.50",
+  "category": "food",
+  "description": "lunch with Sam",
+  "payment": "cash"
+}
+```
+
+Response, `201 Created`: the new expense plus a `warning` field.
+
+```json
+{
+  "id": 7,
+  "date": "2026-12-07",
+  "amount_pence": 1250,
+  "amount_display": "£12.50",
+  "category": "food",
+  "description": "lunch with Sam",
+  "payment": "cash",
+  "warning": null
+}
+```
+
+`warning` is `null`, unless a budget is set and this expense's month is now over it. In that case it holds the same text as the v1 warning (section 3.1):
+
+```json
+"warning": "Warning: December 2026 spending is £1,042.50, over your £1,000.00 budget by £42.50."
+```
+
+Category and payment are case-insensitive and stored lowercase, as in v1.
+
+#### `GET /expenses`: list expenses
+
+`GET /expenses?month=2026-12`. Both filters are optional and can be combined. Expenses are sorted by date (oldest first), then by ID.
+
+Response, `200 OK`:
+
+```json
+{
+  "expenses": [
+    {"id": 5, "date": "2026-12-01", "amount_pence": 80000, "amount_display": "£800.00", "category": "housing", "description": "rent", "payment": "bank"},
+    {"id": 6, "date": "2026-12-03", "amount_pence": 2500, "amount_display": "£25.00", "category": "transport", "description": "bus pass", "payment": "card"},
+    {"id": 7, "date": "2026-12-07", "amount_pence": 1250, "amount_display": "£12.50", "category": "food", "description": "lunch with Sam", "payment": "cash"}
+  ],
+  "count": 3,
+  "total_pence": 83750,
+  "total_display": "£837.50"
+}
+```
+
+If nothing matches, the response is still `200 OK`, with `"expenses": []`, `"count": 0`, `"total_pence": 0` and `"total_display": "£0.00"`. An empty list is not an error.
+
+#### `DELETE /expenses/{id}`: delete an expense
+
+`DELETE /expenses/7`. No request body.
+
+Response, `200 OK`: the expense that was deleted.
+
+```json
+{
+  "id": 7,
+  "date": "2026-12-07",
+  "amount_pence": 1250,
+  "amount_display": "£12.50",
+  "category": "food",
+  "description": "lunch with Sam",
+  "payment": "cash"
+}
+```
+
+#### `GET /summary`: monthly summary
+
+`GET /summary?month=2026-12`. Without `month`, the current month is used.
+
+Response, `200 OK`:
+
+```json
+{
+  "month": "2026-12",
+  "month_name": "December 2026",
+  "categories": [
+    {"category": "housing", "total_pence": 80000, "total_display": "£800.00"},
+    {"category": "transport", "total_pence": 2500, "total_display": "£25.00"},
+    {"category": "food", "total_pence": 1250, "total_display": "£12.50"}
+  ],
+  "total_pence": 83750,
+  "total_display": "£837.50",
+  "budget": {
+    "budget_pence": 100000,
+    "budget_display": "£1,000.00",
+    "percent_used": 84,
+    "over_budget": false,
+    "difference_pence": 16250,
+    "difference_display": "£162.50"
+  }
+}
+```
+
+- `categories` comes from `category_totals`: only categories with spending, largest first.
+- `percent_used` comes from `percent_used` in `money.py`, which rounds halves up (section 2.4).
+- `difference` is the money **left** when `over_budget` is `false`, and the amount **over** when it is `true`. When over budget (spent £1,042.50 of £1,000.00): `"percent_used": 104`, `"over_budget": true`, `"difference_pence": 4250`, `"difference_display": "£42.50"`.
+- If no budget is set, `"budget": null`.
+- If the month has no expenses: `"categories": []`, `"total_pence": 0` and `"total_display": "£0.00"`. The budget block is still filled in if a budget is set (0% used, the whole budget left).
+
+#### `GET /budget`: show the budget
+
+Response, `200 OK`:
+
+```json
+{"budget_pence": 100000, "budget_display": "£1,000.00"}
+```
+
+If no budget is set: `{"budget_pence": null, "budget_display": null}`.
+
+#### `PUT /budget`: set the budget
+
+Request body. The amount follows the same rules as expense amounts (section 2.3) and goes through `parse_amount`.
+
+```json
+{"amount": "1000"}
+```
+
+Response, `200 OK`: the new budget, in the same shape as `GET /budget`.
+
+```json
+{"budget_pence": 100000, "budget_display": "£1,000.00"}
+```
+
+### 10.4 Errors and status codes
+
+Errors use FastAPI's `HTTPException`. The response body is:
+
+```json
+{"detail": "unknown category 'snacks'. Choose from: food, transport, housing, bills, fun, health, other"}
+```
+
+The `detail` text is the message from section 4 **without the `Error: ` prefix**. That prefix is only for the command line. The rest must match section 4 character for character.
+
+| Bad input (section 4) | Where it can happen | Status | `detail` |
+|---|---|---|---|
+| bad amount | `POST /expenses`, `PUT /budget` | `400 Bad Request` | `amount must be a positive number with at most 2 decimals, e.g. 12.50` |
+| unknown category | `POST /expenses`, `GET /expenses?category=` | `400 Bad Request` | `unknown category 'snacks'. Choose from: food, transport, housing, bills, fun, health, other` |
+| unknown payment method | `POST /expenses` | `400 Bad Request` | `unknown payment method 'paypal'. Choose from: cash, card, bank` |
+| bad date | `POST /expenses` | `400 Bad Request` | `date must be YYYY-MM-DD, e.g. 2026-12-07` |
+| bad month | `GET /expenses?month=`, `GET /summary?month=` | `400 Bad Request` | `month must be YYYY-MM, e.g. 2026-12` |
+| unknown ID for delete | `DELETE /expenses/{id}` | `404 Not Found` | `no expense with ID 7.` |
+
+**`422 Unprocessable Entity`** is not in section 4. FastAPI sends it automatically when a request has the wrong *shape*: a required field is missing, the JSON is broken, `amount` is sent as a number instead of a string, or `{id}` is not a whole number. Its body is FastAPI's own `{"detail": [ ... ]}` list. You don't need to write any code for this.
+
+The server must never crash or show a traceback because of bad input.
+
+### 10.5 Tests (`tests/test_api.py`)
+
+Use FastAPI's `TestClient` (it needs `httpx` installed). It calls the API directly, without starting a server. Point `EXPENSES_DB` at a temporary file so the real `expenses.db` is never touched:
+
+```python
+from fastapi.testclient import TestClient
+from api import app
+
+def make_client(tmp_path, monkeypatch):
+    monkeypatch.setenv("EXPENSES_DB", str(tmp_path / "test.db"))
+    return TestClient(app)
+```
+
+Required tests:
+
+1. **Add then list.** `POST /expenses` with `{"amount": "12.50", "category": "food", "date": "2026-12-07", "description": "lunch", "payment": "cash"}` returns `201`, `"id": 1` and `"amount_pence": 1250`. Then `GET /expenses` returns `200`, `"count": 1`, `"total_display": "£12.50"`, and the same expense.
+2. **Bad amount.** `POST /expenses` with `{"amount": "abc", "category": "food"}` returns `400` and `{"detail": "amount must be a positive number with at most 2 decimals, e.g. 12.50"}`.
+3. **Unknown category.** `POST /expenses` with `{"amount": "5", "category": "snacks"}` returns `400` and the unknown category `detail`.
+4. **Unknown ID.** `DELETE /expenses/99` on an empty database returns `404` and `{"detail": "no expense with ID 99."}`.
+5. **Amount as a number.** `POST /expenses` with `{"amount": 12.5, "category": "food"}` returns `422`.
+6. **Budget.** `GET /budget` on an empty database returns both fields as `null`. `PUT /budget` with `{"amount": "1000"}` returns `"budget_pence": 100000`, and so does a following `GET /budget`.
+
+All v1 tests must still pass.
+
+### 10.6 Out of scope for v2
+
+- Everything in section 7
+- Logins, user accounts or API keys
+- A web page or front end
+- CORS settings and deployment to a real server
+
+### 10.7 Done when
+
+- Every endpoint in 10.3 gives the shown response (with your own data).
+- Every bad input in 10.4 returns the listed status code and `detail`, with no crash.
+- `git diff` shows no changes to `money.py`, `storage.py` or `expenses.py`.
+- `python -m pytest` passes, including `tests/test_api.py`.
