@@ -9,8 +9,14 @@ import os
 import sys
 from datetime import date, datetime
 
+from dotenv import load_dotenv
+
 import storage
 from money import format_pence, parse_amount, percent_used
+
+# Copy the settings from the .env file next to this file into os.environ.
+# Anything already set (for example by the tests) is kept as it is.
+load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 
 CATEGORIES = ["food", "transport", "housing", "bills", "fun", "health", "other"]
 PAYMENT_METHODS = ["cash", "card", "bank"]
@@ -19,12 +25,11 @@ MONTH_ERROR = "month must be YYYY-MM, e.g. 2026-12"
 
 
 def get_db_path():
-    """Use EXPENSES_DB if it is set, otherwise expenses.db next to this file."""
-    path = os.environ.get("EXPENSES_DB")
-    if path:
-        return path
-    folder = os.path.dirname(os.path.abspath(__file__))
-    return os.path.join(folder, "expenses.db")
+    """Return the database URL from DATABASE_URL (usually set in .env)."""
+    url = os.environ.get("DATABASE_URL")
+    if not url:
+        raise ValueError("DATABASE_URL is not set. Copy .env.example to .env.")
+    return url
 
 
 def parse_category(text):

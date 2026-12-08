@@ -1,12 +1,12 @@
-# Expense Tracker — Specification (v1 and v2)
+# Expense Tracker — Specification (v1, v2 and v3)
 
 A small command-line program for recording personal expenses, viewing them, and checking spending against a monthly budget.
 
-Sections 1–9 describe **v1**, the command-line program. Section 10 describes **v2**, a web API built on top of v1.
+Sections 1–9 describe **v1**, the command-line program. Section 10 describes **v2**, a web API built on top of v1. Section 11 describes **v3**, which moves the data from SQLite to PostgreSQL running in Docker. Where v3 changed an earlier section, that section has been updated to describe v3.
 
 **Target:** a beginner can build this in one week.
 **Language:** Python 3.10 or newer (check with `python --version`).
-**Dependencies:** standard library only (`argparse`, `sqlite3`, `datetime`, `decimal`). `pytest` is used for tests only.
+**Dependencies:** standard library (`argparse`, `datetime`, `decimal`), plus `psycopg[binary]` (the PostgreSQL driver) and `python-dotenv` (reads the `.env` file) since v3. `pytest` is used for tests only. Docker runs the database.
 
 ---
 
@@ -60,15 +60,17 @@ Percentages (shown in `summary`) are rounded to the **nearest whole number**, wi
 
 Note: Python's built-in `round()` rounds halves to the nearest *even* number (`round(84.5)` is `84`), so don't use it here. Use `Decimal(...).quantize(Decimal("1"), rounding=ROUND_HALF_UP)`, or whole-number maths: `(spent_pence * 200 + budget_pence) // (budget_pence * 2)`.
 
-### 2.5 Storage (SQLite)
+### 2.5 Storage (PostgreSQL)
 
-The database file is `expenses.db`, created automatically in the same folder as `expenses.py` the first time the program runs.
+The data lives in a PostgreSQL database running in Docker (section 11). The program finds it through the environment variable `DATABASE_URL`, for example `postgresql://expenses:expenses@localhost:5432/expenses`. `expenses.py` reads it from a `.env` file next to `expenses.py` (with `python-dotenv`), unless it is already set in the environment. If it is missing, every command fails with `Error: DATABASE_URL is not set. Copy .env.example to .env.`
 
-If the environment variable `EXPENSES_DB` is set, its value is used as the database path instead. This exists so the tests in section 6 can point the program at a temporary database and never touch your real data.
+The tests use a separate database, `TEST_DATABASE_URL`, so they never touch your real data (section 6).
+
+The tables are created automatically the first time the program runs:
 
 ```sql
 CREATE TABLE IF NOT EXISTS expenses (
-    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    id           SERIAL  PRIMARY KEY,
     date         TEXT    NOT NULL,   -- 'YYYY-MM-DD'
     amount_pence INTEGER NOT NULL,   -- always > 0
     category     TEXT    NOT NULL,
@@ -83,7 +85,7 @@ CREATE TABLE IF NOT EXISTS settings (
 -- The budget is stored as one row: key = 'monthly_budget_pence'
 ```
 
-Always use `?` placeholders in SQL queries; never build SQL with string formatting.
+Always use `%s` placeholders in SQL queries (psycopg's placeholder) and pass the values separately; never build SQL with string formatting.
 
 ---
 
@@ -200,19 +202,25 @@ Future dates are allowed.
 
 ```
 expense-tracker/
-├── expenses.py      # argparse setup, one function per command, printing
-├── storage.py       # all sqlite3 code: connect, create tables, add/list/delete/totals, budget get/set
-├── money.py         # parse_amount("12.50") -> 1250, format_pence(1250) -> "£12.50", percent_used(...)
+├── expenses.py         # argparse setup, one function per command, printing
+├── storage.py          # all database code: connect, create tables, add/list/delete/totals, budget get/set
+├── money.py            # parse_amount("12.50") -> 1250, format_pence(1250) -> "£12.50", percent_used(...)
+├── api.py              # v2 web API
+├── docker-compose.yml  # v3: the postgres service
+├── db/init.sql         # v3: creates the test database on first start
+├── .env.example        # v3: copy to .env (never committed)
 ├── tests/
+│   ├── conftest.py     # v3: the database_url fixture (test database, emptied per test)
 │   ├── test_money.py
 │   ├── test_storage.py
-│   └── test_commands.py
+│   ├── test_commands.py
+│   └── test_api.py
 └── SPEC.md
 ```
 
 Keep printing out of `storage.py` and `money.py`; they return values, and `expenses.py` decides what to print. This is what makes them easy to test.
 
-`storage.py` functions should take the database path (or an open connection) as a parameter so tests can use a temporary database instead of the real `expenses.db`.
+`storage.py` functions take the database URL as their first parameter so tests can use the test database instead of the real one.
 
 ---
 
@@ -226,7 +234,7 @@ Run with `python -m pytest`. Cover at least:
 - `format_pence`: 1250 → `"£12.50"`, 120400 → `"£1,204.00"`, 5 → `"£0.05"`
 - `percent_used`: 83750 of 100000 → 84, 84500 of 100000 → 85, 104250 of 100000 → 104
 
-**storage.py** (`tests/test_storage.py`, using pytest's `tmp_path` fixture for a fresh database)
+**storage.py** (`tests/test_storage.py`, using the `database_url` fixture from `tests/conftest.py`, which gives each test the emptied test database with IDs starting at 1)
 - adding an expense then listing returns it with the right fields
 - filtering by month and by category returns only matching rows
 - deleting removes the row; deleting a missing ID reports failure
@@ -235,13 +243,13 @@ Run with `python -m pytest`. Cover at least:
 
 **Commands** (`tests/test_commands.py`)
 
-These tests run the real program the way a user would, and check what it prints. Each test runs `python expenses.py ...` with `subprocess.run`, with `EXPENSES_DB` set to a file inside `tmp_path`:
+These tests run the real program the way a user would, and check what it prints. Each test runs `python expenses.py ...` with `subprocess.run`, with `DATABASE_URL` set to the test database from the `database_url` fixture:
 
 ```python
 import os, subprocess, sys
 
-def run(tmp_path, *args):
-    env = {**os.environ, "EXPENSES_DB": str(tmp_path / "test.db"), "PYTHONIOENCODING": "utf-8"}
+def run(database_url, *args):
+    env = {**os.environ, "DATABASE_URL": database_url, "PYTHONIOENCODING": "utf-8"}
     return subprocess.run(
         [sys.executable, "expenses.py", *args],
         capture_output=True, text=True, encoding="utf-8", env=env,
@@ -261,7 +269,7 @@ Required tests:
 3. **Unknown category.** Run `add 5 snacks`. Check the exit code is 1 and stderr is `Error: unknown category 'snacks'. Choose from: food, transport, housing, bills, fun, health, other`.
 4. **Unknown ID.** Run `delete 99` on an empty database. Check the exit code is 1 and stderr is `Error: no expense with ID 99.`
 
-Compare stderr after `.strip()` to ignore the trailing newline. None of these tests may create or change the real `expenses.db`.
+Compare stderr after `.strip()` to ignore the trailing newline. None of these tests may touch the real database (`DATABASE_URL`).
 
 ---
 
@@ -286,7 +294,7 @@ Not in this version (good ideas for later):
 |---|---|
 | 1 | `money.py` with `parse_amount`, `format_pence` and `percent_used`, plus their tests |
 | 2 | `storage.py`: create tables, add expense, list all expenses; storage tests |
-| 3 | `expenses.py` with argparse and `EXPENSES_DB` support; working `add` and `list`; the add-then-list command test |
+| 3 | `expenses.py` with argparse and `DATABASE_URL` support (`get_db_path`); working `add` and `list`; the add-then-list command test |
 | 4 | `list` filters (`--month`, `--category`) and `delete` |
 | 5 | `summary` with per-category totals |
 | 6 | `budget` command, budget status in `summary`, warning after `add` |
@@ -299,7 +307,7 @@ Not in this version (good ideas for later):
 - Every example in section 3 produces the shown output (with your own data).
 - Every bad input in section 4 prints the right `Error:` line, with no traceback.
 - `python -m pytest` passes, including the command tests.
-- Deleting `expenses.db` and running any command starts fresh without errors.
+- Running any command against an empty database (no tables yet) starts fresh without errors.
 
 ---
 
@@ -309,7 +317,7 @@ v2 lets other programs, such as a website or a phone app, use the expense tracke
 
 ### 10.1 Rules
 
-- **`money.py` and `storage.py` must not change.** v2 is built on top of them. `expenses.py` doesn't change either.
+- **`money.py` and `storage.py` must not change** while building v2. v2 is built on top of them. `expenses.py` doesn't change either. (v3, section 11, later changes `storage.py` and `get_db_path`, but still not `api.py`.)
 - All the API code goes in one new file, **`api.py`**, which creates the FastAPI app: `app = FastAPI()`.
 - `api.py` reuses what v1 already has:
   - from `storage.py`: `add_expense`, `list_expenses`, `delete_expense`, `month_total`, `category_totals`, `get_budget`, `set_budget`
@@ -317,7 +325,7 @@ v2 lets other programs, such as a website or a phone app, use the expense tracke
   - from `expenses.py`: `parse_category`, `parse_payment`, `parse_date`, `parse_month`, `month_name`, `get_db_path`
 
   Importing from `expenses.py` is safe because it only runs `main()` under `if __name__ == "__main__":`. Reusing these functions keeps every error message exactly the same as in v1.
-- The database rule is the same as v1 (section 2.5): `EXPENSES_DB` if it is set, otherwise `expenses.db`. The command-line program and the API share the same data.
+- The database rule is the same as v1 (section 2.5): `get_db_path()` decides which database to use (`DATABASE_URL` since v3). The command-line program and the API share the same data.
 - `api.py` never prints. Every endpoint returns JSON.
 - Start the server with:
 
@@ -520,14 +528,16 @@ The server must never crash or show a traceback because of bad input.
 
 ### 10.5 Tests (`tests/test_api.py`)
 
-Use FastAPI's `TestClient` (it needs `httpx` installed). It calls the API directly, without starting a server. Point `EXPENSES_DB` at a temporary file so the real `expenses.db` is never touched:
+Use FastAPI's `TestClient` (it needs `httpx` installed). It calls the API directly, without starting a server. Point `DATABASE_URL` at the test database (the `database_url` fixture) so the real database is never touched:
 
 ```python
+import pytest
 from fastapi.testclient import TestClient
 from api import app
 
-def make_client(tmp_path, monkeypatch):
-    monkeypatch.setenv("EXPENSES_DB", str(tmp_path / "test.db"))
+@pytest.fixture
+def client(database_url, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", database_url)
     return TestClient(app)
 ```
 
@@ -553,5 +563,63 @@ All v1 tests must still pass.
 
 - Every endpoint in 10.3 gives the shown response (with your own data).
 - Every bad input in 10.4 returns the listed status code and `detail`, with no crash.
-- `git diff` shows no changes to `money.py`, `storage.py` or `expenses.py`.
+- `git diff` shows no changes to `money.py`, `storage.py` or `expenses.py` (at the time v2 was built).
 - `python -m pytest` passes, including `tests/test_api.py`.
+
+---
+
+## 11. v3: PostgreSQL in Docker
+
+v3 moves the data from a SQLite file to a PostgreSQL database running in a Docker container. Everything the user sees stays the same: every command, endpoint, output line and error message in sections 1–10 is unchanged.
+
+### 11.1 Rules
+
+- **Only `storage.py` and `get_db_path()` in `expenses.py` change.** `api.py` and `money.py` don't change.
+- `storage.py` uses `psycopg` (version 3) instead of `sqlite3`. Function names, arguments and return values stay the same; the first argument is now the database URL.
+  - `id` is `SERIAL PRIMARY KEY`. A new ID comes back with `INSERT ... RETURNING id`.
+  - Setting the budget uses `INSERT ... ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`.
+  - Placeholders are `%s`.
+- `get_db_path()` returns `DATABASE_URL`, loaded from `.env` by `python-dotenv` (values already set in the environment win). If it is missing it raises `ValueError("DATABASE_URL is not set. Copy .env.example to .env.")`, which the CLI prints as one `Error:` line.
+- Old data in `expenses.db` is not copied over.
+
+### 11.2 Files
+
+- **`docker-compose.yml`**: one service, `postgres` (image `postgres:17`).
+  - Its user, password and database name come from `.env` (`POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`).
+  - It publishes port `5432` and keeps the data in the named volume `pgdata`.
+  - It has a `pg_isready` healthcheck.
+  - It runs `db/init.sql` the first time the volume is created.
+- **`db/init.sql`**: `CREATE DATABASE expenses_test;`, the tests' own database.
+- **`.env.example`** (committed): a template. Copy it to **`.env`**, which is listed in `.gitignore` and never committed:
+
+  ```
+  POSTGRES_USER=expenses
+  POSTGRES_PASSWORD=expenses
+  POSTGRES_DB=expenses
+  DATABASE_URL=postgresql://expenses:expenses@localhost:5432/expenses
+  TEST_DATABASE_URL=postgresql://expenses:expenses@localhost:5432/expenses_test
+  ```
+
+- **`tests/conftest.py`**: the `database_url` fixture.
+  - Reads `TEST_DATABASE_URL` with `dotenv_values` (which doesn't change `os.environ`). It refuses to run if that URL equals `DATABASE_URL`.
+  - Makes sure the tables exist, then runs `TRUNCATE expenses, settings RESTART IDENTITY`, so every test starts empty with IDs from 1.
+  - If the database can't be reached, the test fails with a message saying to run `docker compose up -d`.
+
+### 11.3 Commands
+
+```
+copy .env.example .env      # once (macOS/Linux: cp .env.example .env)
+docker compose up -d        # start the database in the background
+docker compose ps           # check it is running ("healthy")
+docker compose down         # stop it; the data is kept in the pgdata volume
+docker compose down -v      # stop it AND delete all data (the next start is a fresh database)
+```
+
+The database must be running for the CLI, the API and the tests.
+
+### 11.4 Done when
+
+- `docker compose up -d` starts a healthy `postgres` container.
+- Every example in sections 3 and 10.3 still gives the shown output.
+- `python -m pytest` passes, and the tests never touch the `DATABASE_URL` database.
+- `.env` is not tracked by git; `.env.example` is.

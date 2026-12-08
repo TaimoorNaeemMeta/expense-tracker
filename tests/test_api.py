@@ -1,7 +1,7 @@
 """Tests for the web API (SPEC.md section 10.5).
 
 TestClient calls the API directly, without starting a real server.
-Every test gets its own temporary database, so expenses.db is never touched.
+Every test gets the emptied test database (see conftest.py), never the real one.
 """
 
 import pytest
@@ -13,8 +13,8 @@ AMOUNT_ERROR = "amount must be a positive number with at most 2 decimals, e.g. 1
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("EXPENSES_DB", str(tmp_path / "test.db"))
+def client(database_url, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", database_url)
     return TestClient(app)
 
 
