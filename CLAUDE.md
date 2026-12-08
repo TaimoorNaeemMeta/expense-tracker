@@ -2,7 +2,7 @@
 
 ## Project status
 
-This repo currently holds only [SPEC.md](SPEC.md), the v1 specification for a command-line personal expense tracker. SPEC.md is the source of truth: exact output strings, error messages and test cases are defined there and must match character-for-character. **Read SPEC.md before any task.**
+[SPEC.md](SPEC.md) is the v1 specification for a command-line personal expense tracker. SPEC.md is the source of truth: exact output strings, error messages and test cases are defined there and must match character-for-character. **Read SPEC.md before any task.**
 
 The project is meant to be buildable by a beginner in one week (SPEC.md §8 has a day-by-day plan). Keep the code simple and readable at that level.
 
