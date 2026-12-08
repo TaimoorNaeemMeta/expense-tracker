@@ -59,27 +59,86 @@ def add_expense(db_path, date, amount_pence, category, description="", payment="
         connection.close()
 
 
-def list_expenses(db_path):
-    """Return every expense, oldest date first (then by ID), as a list of dicts."""
+SELECT_COLUMNS = "SELECT id, date, amount_pence, category, description, payment FROM expenses"
+
+
+def _row_to_dict(row):
+    """Turn one database row (a tuple) into a dict with named fields."""
+    return {
+        "id": row[0],
+        "date": row[1],
+        "amount_pence": row[2],
+        "category": row[3],
+        "description": row[4],
+        "payment": row[5],
+    }
+
+
+def list_expenses(db_path, month=None, category=None):
+    """Return expenses as a list of dicts, oldest date first (then by ID).
+
+    month ('YYYY-MM') and category are optional filters and can be combined.
+    """
+    conditions = []
+    values = []
+    if month is not None:
+        conditions.append("substr(date, 1, 7) = ?")
+        values.append(month)
+    if category is not None:
+        conditions.append("category = ?")
+        values.append(category)
+
+    sql = SELECT_COLUMNS
+    if conditions:
+        sql += " WHERE " + " AND ".join(conditions)
+    sql += " ORDER BY date, id"
+
     connection = connect(db_path)
     try:
-        rows = connection.execute(
-            "SELECT id, date, amount_pence, category, description, payment "
-            "FROM expenses ORDER BY date, id"
-        ).fetchall()
+        rows = connection.execute(sql, values).fetchall()
     finally:
         connection.close()
 
-    expenses = []
-    for row in rows:
-        expenses.append(
-            {
-                "id": row[0],
-                "date": row[1],
-                "amount_pence": row[2],
-                "category": row[3],
-                "description": row[4],
-                "payment": row[5],
-            }
-        )
-    return expenses
+    return [_row_to_dict(row) for row in rows]
+
+
+def delete_expense(db_path, expense_id):
+    """Delete one expense. Return it as a dict, or None if the ID doesn't exist."""
+    connection = connect(db_path)
+    try:
+        row = connection.execute(SELECT_COLUMNS + " WHERE id = ?", (expense_id,)).fetchone()
+        if row is None:
+            return None
+        connection.execute("DELETE FROM expenses WHERE id = ?", (expense_id,))
+        connection.commit()
+        return _row_to_dict(row)
+    finally:
+        connection.close()
+
+
+def month_total(db_path, month):
+    """Return the total spent in a month ('YYYY-MM'), in pence. 0 if nothing."""
+    connection = connect(db_path)
+    try:
+        row = connection.execute(
+            "SELECT COALESCE(SUM(amount_pence), 0) FROM expenses WHERE substr(date, 1, 7) = ?",
+            (month,),
+        ).fetchone()
+    finally:
+        connection.close()
+    return row[0]
+
+
+def category_totals(db_path, month):
+    """Return [(category, pence), ...] for a month, largest total first."""
+    connection = connect(db_path)
+    try:
+        rows = connection.execute(
+            "SELECT category, SUM(amount_pence) AS total FROM expenses "
+            "WHERE substr(date, 1, 7) = ? "
+            "GROUP BY category ORDER BY total DESC, category",
+            (month,),
+        ).fetchall()
+    finally:
+        connection.close()
+    return [(row[0], row[1]) for row in rows]

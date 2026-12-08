@@ -1,4 +1,20 @@
-from storage import add_expense, connect, list_expenses
+from storage import (
+    add_expense,
+    category_totals,
+    connect,
+    delete_expense,
+    list_expenses,
+    month_total,
+)
+
+
+def add_sample_expenses(db_path):
+    """Two months of expenses used by the filter and total tests."""
+    add_expense(db_path, "2026-11-28", 4000, "food")  # id 1
+    add_expense(db_path, "2026-12-01", 80000, "housing")  # id 2
+    add_expense(db_path, "2026-12-03", 2500, "transport")  # id 3
+    add_expense(db_path, "2026-12-07", 1250, "food")  # id 4
+    add_expense(db_path, "2026-12-09", 750, "food")  # id 5
 
 
 def test_connect_creates_tables(tmp_path):
@@ -62,3 +78,68 @@ def test_data_survives_reopening(tmp_path):
     # Each call opens and closes the database, so this checks it was saved.
     assert len(list_expenses(db_path)) == 1
     assert len(list_expenses(db_path)) == 1
+
+
+def ids_of(expenses):
+    return [expense["id"] for expense in expenses]
+
+
+def test_list_filter_by_month(tmp_path):
+    db_path = tmp_path / "test.db"
+    add_sample_expenses(db_path)
+    assert ids_of(list_expenses(db_path, month="2026-12")) == [2, 3, 4, 5]
+    assert ids_of(list_expenses(db_path, month="2026-11")) == [1]
+
+
+def test_list_filter_by_category(tmp_path):
+    db_path = tmp_path / "test.db"
+    add_sample_expenses(db_path)
+    assert ids_of(list_expenses(db_path, category="food")) == [1, 4, 5]
+
+
+def test_list_filter_by_month_and_category(tmp_path):
+    db_path = tmp_path / "test.db"
+    add_sample_expenses(db_path)
+    assert ids_of(list_expenses(db_path, month="2026-12", category="food")) == [4, 5]
+    assert list_expenses(db_path, month="2026-10", category="food") == []
+
+
+def test_delete_removes_row_and_returns_it(tmp_path):
+    db_path = tmp_path / "test.db"
+    add_sample_expenses(db_path)
+
+    deleted = delete_expense(db_path, 4)
+
+    assert deleted["id"] == 4
+    assert deleted["amount_pence"] == 1250
+    assert deleted["category"] == "food"
+    assert deleted["date"] == "2026-12-07"
+    assert ids_of(list_expenses(db_path)) == [1, 2, 3, 5]
+
+
+def test_delete_missing_id_returns_none(tmp_path):
+    db_path = tmp_path / "test.db"
+    add_sample_expenses(db_path)
+
+    assert delete_expense(db_path, 99) is None
+    assert len(list_expenses(db_path)) == 5
+
+
+def test_month_total(tmp_path):
+    db_path = tmp_path / "test.db"
+    add_sample_expenses(db_path)
+    assert month_total(db_path, "2026-12") == 84500
+    assert month_total(db_path, "2026-11") == 4000
+    assert month_total(db_path, "2026-10") == 0
+
+
+def test_category_totals_largest_first_for_one_month(tmp_path):
+    db_path = tmp_path / "test.db"
+    add_sample_expenses(db_path)
+    # November's food (4000) must not be counted in December.
+    assert category_totals(db_path, "2026-12") == [
+        ("housing", 80000),
+        ("transport", 2500),
+        ("food", 2000),
+    ]
+    assert category_totals(db_path, "2026-10") == []
